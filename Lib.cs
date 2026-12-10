@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 [assembly: System.Runtime.CompilerServices.DisableRuntimeMarshalling]
 namespace rkllm_sharp
 {
-    
+
     public unsafe partial class _LLmInternal
     {
         [LibraryImport("librkllmrt.so")]
@@ -17,7 +17,7 @@ namespace rkllm_sharp
         protected static partial int rkllm_destroy(UIntPtr handle);
 
         [LibraryImport("librkllmrt.so")]
-        protected static partial int rkllm_run(UIntPtr handle, IntPtr prompt, UIntPtr userdata);
+        protected static partial int rkllm_run(UIntPtr handle, RKLLMInput* rkllm_input, RKLLMInferParam* rkllm_infer_params, UIntPtr userdata);
 
         [LibraryImport("librkllmrt.so")]
         protected static partial int rkllm_abort(UIntPtr handle);
@@ -25,25 +25,34 @@ namespace rkllm_sharp
         [StructLayout(LayoutKind.Sequential)]
         protected struct RKLLMParam
         {
-            public IntPtr model_path;     /* Path where the model file is located. */
-            public int num_npu_core;       /* Number of NPU cores used for model inference. */
-            public int max_context_len;    /* Maximum size of the context. */
-            public int max_new_tokens;     /* Maximum number of tokens to generate during model inference. */
-            public int top_k;              /* The number of highest probability tokens to consider for generation. */
-            public float top_p;                /* Nucleus sampling: cumulative probability cutoff to use for token selection. */
-            public float temperature;          /* Hyperparameter to control the randomness of predictions by scaling the logits before applying softmax. */
-            public float repeat_penalty;       /* Penalty applied to the logits of previously generated tokens, helps prevent repetitive or monotonic text. */
-            public float frequency_penalty;    /* Penalty for repeating the same word or phrase, reducing the likelihood of repeated content. */
-            public float presence_penalty;     /* Penalty or reward for introducing new tokens into the generated text. */
-            public int mirostat;           /* Enables mirostat algorithm, where 0 = off, 1 = use mirostat algorithm, 2 = use mirostat 2.0 algorithm. */
-            public float mirostat_tau;         /* Target entropy (perplexity) for mirostat algorithm, setting the desired complexity of the generated text. */
-            public float mirostat_eta;         /* Learning rate for the mirostat algorithm. */
+            public IntPtr model_path;         /**< Path to the model file. */
+            public int max_context_len;        /**< Maximum number of tokens in the context window. */
+            public int max_new_tokens;         /**< Maximum number of new tokens to generate. */
+            public int top_k;                  /**< Top-K sampling parameter for token generation. */
+            public float top_p;                    /**< Top-P (nucleus) sampling parameter. */
+            public float temperature;              /**< Sampling temperature, affecting the randomness of token selection. */
+            public float repeat_penalty;           /**< Penalty for repeating tokens in generation. */
+            public float frequency_penalty;        /**< Penalizes frequent tokens during generation. */
+            public float presence_penalty;         /**< Penalizes tokens based on their presence in the input. */
+            public int mirostat;               /**< Mirostat sampling strategy flag (0 to disable). */
+            public float mirostat_tau;             /**< Tau parameter for Mirostat sampling. */
+            public float mirostat_eta;             /**< Eta parameter for Mirostat sampling. */
             [MarshalAs(UnmanagedType.I1)]
-            public bool logprobs;              /* Whether to return the log probabilities for each output token along with their token ids. */
-            public int top_logprobs;       /* The number of top tokens for which to return log probabilities, along with their token ids. */
+            public bool skip_special_token;        /**< Whether to skip special tokens during generation. */
             [MarshalAs(UnmanagedType.I1)]
-            public bool use_gpu;               /* Flag to indicate whether to use GPU for inference. */
+            public bool is_async;                  /**< Whether to run inference asynchronously. */
+            public IntPtr img_start;          /**< Starting position of an image in multimodal input. */
+            public IntPtr img_end;            /**< Ending position of an image in multimodal input. */
+            public IntPtr img_content;        /**< Pointer to the image content. */
+            public RKLLMExtendParam extend_param; /**< Extend parameters. */
         };
+
+        [StructLayout(LayoutKind.Explicit,Size =128)]
+        protected struct RKLLMExtendParam
+        {
+            [FieldOffset(0)]
+            public int base_domain_id;   /**< base_domain_id */
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         protected struct RKLLMResult
@@ -59,7 +68,57 @@ namespace rkllm_sharp
             LLM_RUN_FINISH = 1,         /* Inference status is normal and inference has finished. */
             LLM_RUN_ERROR = 2           /* Inference status is abnormal. */
         };
+
+        [StructLayout(LayoutKind.Explicit)]
+        protected struct RKLLMInput
+        {
+            [FieldOffset(0)]
+            public RKLLMInputType input_type; /**< Specifies the type of input provided (e.g., prompt, token, embed, multimodal). */
+
+            [FieldOffset(4)]
+            public IntPtr prompt_input;               /**< Text prompt input if input_type is RKLLM_INPUT_PROMPT. */
+            //RKLLMEmbedInput embed_input;            /**< Embedding input if input_type is RKLLM_INPUT_EMBED. */
+            //RKLLMTokenInput token_input;            /**< Token input if input_type is RKLLM_INPUT_TOKEN. */
+            //RKLLMMultiModelInput multimodal_input;  /**< Multimodal input if input_type is RKLLM_INPUT_MULTIMODAL. */
+        };
+
+        protected enum RKLLMInputType
+        {
+            RKLLM_INPUT_PROMPT = 0, /**< Input is a text prompt. */
+            RKLLM_INPUT_TOKEN = 1, /**< Input is a sequence of tokens. */
+            RKLLM_INPUT_EMBED = 2, /**< Input is an embedding vector. */
+            RKLLM_INPUT_MULTIMODAL = 3, /**< Input is multimodal (e.g., text and image). */
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        protected struct RKLLMInferParam
+        {
+            RKLLMInferMode mode = RKLLMInferMode.RKLLM_INFER_GENERATE;                    /**< Inference mode (e.g., generate or get last hidden layer). */
+            RKLLMLoraParam* lora_params = null;            /**< Pointer to Lora adapter parameters. */
+            RKLLMPromptCacheParam* prompt_cache_params = null; /**< Pointer to prompt cache parameters. */
+            public RKLLMInferParam() { }
+        }
+
+        protected enum RKLLMInferMode
+        {
+            RKLLM_INFER_GENERATE = 0, /**< The LLM generates text based on input. */
+            RKLLM_INFER_GET_LAST_HIDDEN_LAYER = 1, /**< The LLM retrieves the last hidden layer for further processing. */
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        protected struct RKLLMLoraParam
+        {
+            IntPtr lora_adapter_name; /**< Name of the Lora adapter. */
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        protected struct RKLLMPromptCacheParam
+        {
+            int save_prompt_cache;          /**< Flag to indicate whether to save the prompt cache (0 = don't save, 1 = save). */
+            IntPtr prompt_cache_path;  /**< Path to the prompt cache file. */
+        }
     }
+
 
     public class Rkllm : _LLmInternal, IDisposable
     {
@@ -82,7 +141,6 @@ namespace rkllm_sharp
             if (!modelfile.Exists) throw new FileNotFoundException("Model file not found.");
             _ptrPath = Marshal.StringToHGlobalAnsi(modelfile.FullName);
             _internalParam.model_path = _ptrPath;
-            _internalParam.num_npu_core = p.NumNpuCore;
             _internalParam.max_context_len = p.MaxContextLength;
             _internalParam.max_new_tokens = p.MaxNewTokens;
             _internalParam.top_k = p.TopK;
@@ -94,9 +152,6 @@ namespace rkllm_sharp
             _internalParam.mirostat = p.MiroStatus;
             _internalParam.mirostat_tau = p.MiroStatusTargetEntropy;
             _internalParam.mirostat_eta = p.MiroStatusLearningRate;
-            _internalParam.logprobs = p.isReturnLogProbabilities;
-            _internalParam.top_logprobs = p.LogProbabilitiesCount;
-            _internalParam.use_gpu = p.isUseGPU;
             _messageFinish = new AutoResetEvent(false);
             unsafe
             {
@@ -144,7 +199,17 @@ namespace rkllm_sharp
             if (_ptrPrompt != IntPtr.Zero)
                 Marshal.FreeHGlobal(_ptrPrompt);
             _ptrPrompt = Marshal.StringToHGlobalAnsi(prompt);
-            var ret = rkllm_run(_handle, _ptrPrompt, UIntPtr.Zero);
+            int ret = 0;
+            unsafe
+            {
+                var input = new RKLLMInput()
+                {
+                    input_type = RKLLMInputType.RKLLM_INPUT_PROMPT,
+                    prompt_input = _ptrPrompt
+                };
+                var param = new RKLLMInferParam();
+                ret = rkllm_run(_handle, &input, &param, UIntPtr.Zero);
+            }
             if (ret != 0)
             {
                 throw new Exception("RKLLM run Error");
@@ -157,13 +222,24 @@ namespace rkllm_sharp
                 throw new Exception("Cannot fire new prompt while the model is running!");
             if (_ptrPrompt != IntPtr.Zero)
                 Marshal.FreeHGlobal(_ptrPrompt);
+
             _ptrPrompt = Marshal.StringToHGlobalAnsi(prompt);
-            var ret = rkllm_run(_handle, _ptrPrompt, UIntPtr.Zero);
+            int ret = 0;
+            unsafe
+            {
+                var input = new RKLLMInput()
+                {
+                    input_type = RKLLMInputType.RKLLM_INPUT_PROMPT,
+                    prompt_input = _ptrPrompt
+                };
+                var param = new RKLLMInferParam();
+                ret = rkllm_run(_handle, &input, &param, UIntPtr.Zero);
+            }
             if (ret != 0)
             {
                 throw new Exception("RKLLM run Error");
             }
-            await Task.Run(()=> _messageFinish.WaitOne());
+            await Task.Run(() => _messageFinish.WaitOne());
             var predict = _lastFinalMessage;
 
             return predict;
@@ -215,7 +291,6 @@ namespace rkllm_sharp
 
     public class RkllmParameters
     {
-        public int NumNpuCore = 1;       /* Number of NPU cores used for model inference. */
         public int MaxContextLength = 512;    /* Maximum size of the context. */
         public int MaxNewTokens = -1;     /* Maximum number of tokens to generate during model inference. */
         public int TopK = 40;              /* The number of highest probability tokens to consider for generation. */
@@ -227,8 +302,5 @@ namespace rkllm_sharp
         public int MiroStatus = 0;           /* Enables mirostat algorithm, where 0 = off, 1 = use mirostat algorithm, 2 = use mirostat 2.0 algorithm. */
         public float MiroStatusTargetEntropy = 5;         /* Target entropy (perplexity) for mirostat algorithm, setting the desired complexity of the generated text. */
         public float MiroStatusLearningRate = 0.1f;         /* Learning rate for the mirostat algorithm. */
-        public bool isReturnLogProbabilities = false;              /* Whether to return the log probabilities for each output token along with their token ids. */
-        public int LogProbabilitiesCount = 5;       /* The number of top tokens for which to return log probabilities, along with their token ids. */
-        public bool isUseGPU = false;               /* Flag to indicate whether to use GPU for inference. */
     }
 }
